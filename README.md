@@ -2,8 +2,6 @@
 
 MediCare+ is an academic full-stack healthcare-management prototype built with Node.js, Express, MySQL, HTML, CSS and JavaScript. It includes patient, doctor and administrator workspaces, appointment management, prescriptions, lab reports and rule-based health recommendations.
 
-> **Important:** Not ready for clinical use or real patient data. It has password sign-in and server-side role checks, but no audit trail, MFA or compliance review.
-
 ## Features
 - Patient workspace for personal profile, appointments, prescriptions, reports and recommendations.
 - Doctor workspace for viewing appointments assigned to the selected doctor and updating appointment status/consultation notes.
@@ -34,14 +32,6 @@ An existing database only needs this script; do not re-import the SQL file. Set 
 
 ## Database and sample data
 The schema and sample data are in `database_setup.sql`. Sample appointments are dated in the sample dataset and may be historical depending on when you run the project.
-
-## Known production gaps
-- Add password reset, MFA, account management, persistent sessions and audit logging.
-- Add verified doctor onboarding, credentials/licence verification and account approval.
-- Add structured recurring doctor schedules, leave/holiday management, slot duration and timezone handling.
-- Add transactional booking, concurrency-safe slot reservation, rescheduling/cancellation policies and notifications. The current conflict check is an application-level safeguard and should be strengthened with transactions/locking before multi-user production use.
-- Add a proper clinical encounter model, immutable prescription versions, allergy/interaction checks by qualified clinical systems, signed notes, audit trails and patient consent. The app does not provide clinical decision-making and recommendations are informational rules only.
-- Add automated integration tests, rate limiting, CSRF/session protections, secure headers, input validation, monitoring, backups and disaster recovery.
 
 ## Project structure
 - `server.js` — Express API routes
