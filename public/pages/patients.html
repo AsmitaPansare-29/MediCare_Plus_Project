@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Patients | MediCare+</title>
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<script src="/js/app.js"></script>
+<script>
+requireAuth();
+renderLayout('patients','Patients','Manage all patient records');
+
+let allPatients = [];
+let editingId = null;
+
+async function init() {
+  const body = document.getElementById('page-body');
+  const params = new URLSearchParams(window.location.search);
+  const viewId = params.get('view');
+
+  body.innerHTML = `
+    <!-- Add/Edit Modal -->
+    <div class="modal-overlay" id="patient-modal">
+      <div class="modal">
+        <div class="modal-header">
+          <div class="modal-title" id="modal-title">Add Patient</div>
+          <button class="modal-close" onclick="closeModal('patient-modal')"><i class="bi bi-x"></i></button>
+        </div>
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Patient ID</label><input class="form-control" id="f-pid" placeholder="e.g. P106"></div>
+          <div class="form-group"><label class="form-label">First Name</label><input class="form-control" id="f-fname" placeholder="First Name"></div>
+          <div class="form-group"><label class="form-label">Last Name</label><input class="form-control" id="f-lname" placeholder="Last Name"></div>
+          <div class="form-group"><label class="form-label">Date of Birth</label><input type="date" class="form-control" id="f-dob"></div>
+          <div class="form-group"><label class="form-label">Gender</label>
+            <select class="form-control" id="f-gender"><option>Male</option><option>Female</option><option>Other</option></select></div>
+          <div class="form-group"><label class="form-label">Phone</label><input class="form-control" id="f-phone" placeholder="10-digit number"></div>
+          <div class="form-group full"><label class="form-label">Email</label><input type="email" class="form-control" id="f-email" placeholder="email@example.com"></div>
+          <div class="form-group"><label class="form-label">Blood Group</label>
+            <select class="form-control" id="f-blood"><option>A+</option><option>A-</option><option>B+</option><option>B-</option><option>AB+</option><option>AB-</option><option>O+</option><option>O-</option></select></div>
+          <div class="form-group"><label class="form-label">Allergies</label><input class="form-control" id="f-allergies" placeholder="None or list allergies"></div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:8px">
+          <button class="btn btn-primary" onclick="savePatient()"><i class="bi bi-check-circle"></i> Save Patient</button>
+          <button class="btn btn-outline" onclick="closeModal('patient-modal')">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- View Profile Modal -->
+    <div class="modal-overlay" id="profile-modal">
+      <div class="modal" style="max-width:700px">
+        <div class="modal-header">
+          <div class="modal-title">Patient Profile</div>
+          <button class="modal-close" onclick="closeModal('profile-modal')"><i class="bi bi-x"></i></button>
+        </div>
+        <div id="profile-content">Loading...</div>
+      </div>
+    </div>
+
+    <div class="section-header">
+      <div>
+        <div class="section-title">All Patients <span class="tag" id="count-tag">0</span></div>
+      </div>
+      <div style="display:flex;gap:10px">
+        <input class="form-control" id="filter-input" placeholder="🔍 Filter patients..." style="width:220px" oninput="filterPatients()">
+        <button class="btn btn-primary" onclick="showAddModal()"><i class="bi bi-plus"></i> Add Patient</button>
+      </div>
+    </div>
+
+    <div class="table-wrapper">
+      <table>
+        <thead><tr>
+          <th>Patient ID</th><th>Name</th><th>Age</th><th>Gender</th>
+          <th>Blood Group</th><th>Phone</th><th>Email</th><th>Actions</th>
+        </tr></thead>
+        <tbody id="patients-tbody">
+          <tr><td colspan="8"><div class="loading"><div class="spinner"></div> Loading...</div></td></tr>
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  await loadPatients();
+  if (viewId) setTimeout(() => viewProfile(viewId), 300);
+}
+
+async function loadPatients() {
+  try {
+    allPatients = await apiFetch(`${API}/patients`);
+    document.getElementById('count-tag').textContent = allPatients.length;
+    renderTable(allPatients);
+  } catch {
+    showToast('Failed to load patients', 'error');
+  }
+}
+
+function renderTable(patients) {
+  const tbody = document.getElementById('patients-tbody');
+  if (!patients.length) {
+    tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state"><div class="empty-icon">👥</div><h3>No patients found</h3></div></td></tr>`;
+    return;
+  }
+  tbody.innerHTML = patients.map(p => `
+    <tr>
+      <td><span class="badge badge-info">${p.Patient_ID}</span></td>
+      <td><strong>${escapeHTML(p.First_Name)} ${escapeHTML(p.Last_Name)}</strong></td>
+      <td>${escapeHTML(p.Age || '—')}</td>
+      <td style="color:var(--muted)">${escapeHTML(p.Gender)}</td>
+      <td><span class="badge badge-muted">${escapeHTML(p.Blood_Group || '—')}</span></td>
+      <td style="color:var(--muted)">${escapeHTML(p.Phone_Number)}</td>
+      <td style="color:var(--muted);font-size:12px">${escapeHTML(p.Email)}</td>
+      <td>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-outline btn-sm btn-icon" onclick="viewProfile('${p.Patient_ID}')" title="View Profile"><i class="bi bi-eye"></i></button>
+          <button class="btn btn-outline btn-sm btn-icon" onclick="showEditModal('${p.Patient_ID}')" title="Edit"><i class="bi bi-pencil"></i></button>
+          <button class="btn btn-danger btn-sm btn-icon" onclick="deletePatient('${p.Patient_ID}')" title="Delete"><i class="bi bi-trash"></i></button>
+        </div>
+      </td>
+    </tr>`).join('');
+}
+
+function filterPatients() {
+  const q = document.getElementById('filter-input').value.toLowerCase();
+  renderTable(allPatients.filter(p =>
+    `${escapeHTML(p.First_Name)} ${escapeHTML(p.Last_Name)} ${escapeHTML(p.Email)} ${escapeHTML(p.Patient_ID)} ${escapeHTML(p.Phone_Number)}`.toLowerCase().includes(q)
+  ));
+}
+
+function showAddModal() {
+  editingId = null;
+  document.getElementById('modal-title').textContent = 'Add New Patient';
+  ['pid','fname','lname','dob','phone','email','allergies'].forEach(f => document.getElementById('f-'+f).value = '');
+  document.getElementById('f-pid').disabled = false;
+  openModal('patient-modal');
+}
+
+function showEditModal(id) {
+  const p = allPatients.find(x => x.Patient_ID === id);
+  if (!p) return;
+  editingId = id;
+  document.getElementById('modal-title').textContent = 'Edit Patient';
+  document.getElementById('f-pid').value = p.Patient_ID;
+  document.getElementById('f-pid').disabled = true;
+  document.getElementById('f-fname').value = p.First_Name;
+  document.getElementById('f-lname').value = p.Last_Name;
+  document.getElementById('f-dob').value = p.DOB ? p.DOB.split('T')[0] : '';
+  document.getElementById('f-gender').value = p.Gender;
+  document.getElementById('f-phone').value = p.Phone_Number;
+  document.getElementById('f-email').value = p.Email;
+  document.getElementById('f-blood').value = p.Blood_Group || 'O+';
+  document.getElementById('f-allergies').value = p.Allergies || 'None';
+  openModal('patient-modal');
+}
+
+async function savePatient() {
+  const data = {
+    Patient_ID: document.getElementById('f-pid').value.trim(),
+    First_Name: document.getElementById('f-fname').value.trim(),
+    Last_Name: document.getElementById('f-lname').value.trim(),
+    DOB: document.getElementById('f-dob').value,
+    Gender: document.getElementById('f-gender').value,
+    Phone_Number: document.getElementById('f-phone').value.trim(),
+    Email: document.getElementById('f-email').value.trim(),
+    Blood_Group: document.getElementById('f-blood').value,
+    Allergies: document.getElementById('f-allergies').value.trim() || 'None'
+  };
+  if (!data.First_Name || !data.Email) return showToast('Please fill required fields', 'error');
+
+  try {
+    const url = editingId ? `${API}/patients/${editingId}` : `${API}/patients`;
+    const method = editingId ? 'PUT' : 'POST';
+    const res = await fetch(url, { method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(data) });
+    const json = await res.json();
+    if (!res.ok) return showToast(json.error || 'Error saving', 'error');
+    showToast(editingId ? 'Patient updated!' : 'Patient added!', 'success');
+    closeModal('patient-modal');
+    loadPatients();
+  } catch { showToast('Server error', 'error'); }
+}
+
+async function deletePatient(id) {
+  if (!confirm(`Delete patient ${id}? This will remove all their appointments, prescriptions and reports.`)) return;
+  try {
+    await fetch(`${API}/patients/${id}`, { method: 'DELETE' });
+    showToast('Patient deleted', 'info');
+    loadPatients();
+  } catch { showToast('Error deleting patient', 'error'); }
+}
+
+async function viewProfile(id) {
+  openModal('profile-modal');
+  document.getElementById('profile-content').innerHTML = `<div class="loading"><div class="spinner"></div> Loading profile...</div>`;
+  try {
+    const res = await fetch(`${API}/patients/${id}/full`);
+    const d = await res.json();
+    const p = d.patient;
+    document.getElementById('profile-content').innerHTML = `
+      <div style="display:flex;align-items:center;gap:16px;margin-bottom:24px;padding-bottom:20px;border-bottom:1px solid var(--card-border)">
+        <div class="avatar" style="width:56px;height:56px;font-size:20px">${escapeHTML(p.First_Name[0])}${escapeHTML(p.Last_Name[0])}</div>
+        <div>
+          <div style="font-size:22px;font-weight:700;color:white">${p.First_Name} ${p.Last_Name}</div>
+          <div style="color:var(--muted);font-size:13px">${p.Patient_ID} · ${p.Email} · ${p.Phone_Number}</div>
+          <div style="margin-top:6px;display:flex;gap:8px">
+            <span class="badge badge-info">Age ${p.Age}</span>
+            <span class="badge badge-muted">${p.Gender}</span>
+            <span class="badge badge-danger">🩸 ${p.Blood_Group}</span>
+            ${p.Allergies && p.Allergies !== 'None' ? `<span class="badge badge-warning">⚠️ ${p.Allergies}</span>` : ''}
+          </div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
+        <div>
+          <div style="font-weight:600;margin-bottom:10px;color:white">Recent Appointments (${d.appointments.length})</div>
+          ${d.appointments.slice(0,4).map(a => `
+            <div style="padding:10px;background:var(--card-bg);border:1px solid var(--card-border);border-radius:10px;margin-bottom:8px;font-size:12px">
+              <div style="font-weight:600">${formatDate(a.Date)} ${formatTime(a.Time)}</div>
+              <div style="color:var(--muted)">Dr. ${a.Doctor_Name} · ${a.Specialization}</div>
+              <div style="margin-top:4px">${statusBadge(a.Status)}</div>
+            </div>`).join('') || '<p style="color:var(--muted);font-size:12px">No appointments</p>'}
+        </div>
+        <div>
+          <div style="font-weight:600;margin-bottom:10px;color:white">Active Recommendations (${d.recommendations.length})</div>
+          ${d.recommendations.slice(0,4).map(r => `
+            <div style="padding:10px;background:var(--card-bg);border:1px solid var(--card-border);border-radius:10px;margin-bottom:8px;font-size:12px">
+              <div style="font-weight:600;color:var(--accent)">${r.Rec_Type}</div>
+              <div style="color:var(--muted);margin-top:3px">${r.Recommendation.slice(0,80)}...</div>
+              <div style="margin-top:4px">${priorityBadge(r.Priority)}</div>
+            </div>`).join('') || '<p style="color:var(--muted);font-size:12px">No recommendations</p>'}
+        </div>
+      </div>
+
+      <div style="margin-top:20px">
+        <div style="font-weight:600;margin-bottom:10px;color:white">Recent Prescriptions (${d.prescriptions.length})</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          ${d.prescriptions.slice(0,6).map(pr => `
+            <div style="padding:8px 14px;background:rgba(0,212,170,0.08);border:1px solid rgba(0,212,170,0.2);border-radius:20px;font-size:12px">
+              💊 ${pr.Medicine_Name} · ${pr.Dosage}
+            </div>`).join('') || '<p style="color:var(--muted);font-size:12px">No prescriptions</p>'}
+        </div>
+      </div>
+
+      <div style="margin-top:16px;display:flex;gap:10px">
+        <button class="btn btn-primary btn-sm" onclick="window.location.href='/pages/recommendations.html?auto=${p.Patient_ID}'">
+          <i class="bi bi-lightbulb"></i> Generate Recommendations
+        </button>
+        <button class="btn btn-outline btn-sm" onclick="window.location.href='/pages/appointments.html?patient=${p.Patient_ID}'">
+          <i class="bi bi-calendar-plus"></i> Book Appointment
+        </button>
+      </div>
+    `;
+  } catch { document.getElementById('profile-content').innerHTML = '<p style="color:var(--danger)">Failed to load profile</p>'; }
+}
+
+init();
+</script>
+</body>
+</html>

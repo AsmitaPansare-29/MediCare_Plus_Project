@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SQL Explorer | MediCare+</title>
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css">
+  <style>
+    .sql-editor {
+      width: 100%;
+      min-height: 120px;
+      background: #0a1929;
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 16px;
+      font-family: 'Courier New', monospace;
+      font-size: 14px;
+      color: #7ec8e3;
+      outline: none;
+      resize: vertical;
+      transition: border-color 0.2s;
+    }
+    .sql-editor:focus { border-color: var(--accent); }
+    .result-table tbody td { font-family: 'Courier New', monospace; font-size: 12px; }
+    .query-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 14px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s;
+      color: var(--muted);
+      font-family: 'Courier New', monospace;
+    }
+    .query-chip:hover { background: rgba(0,212,170,0.1); border-color: var(--accent); color: var(--accent); }
+  </style>
+</head>
+<body>
+<script src="/js/app.js"></script>
+<script>
+requireAuth();
+renderLayout('sql-explorer','SQL Explorer','Run queries directly on the healthcare database');
+
+const SAMPLE_QUERIES = [
+  { label: 'All Patients', sql: 'SELECT Patient_ID, First_Name, Last_Name, DOB, Gender, Blood_Group FROM Patient;' },
+  { label: 'All Doctors', sql: 'SELECT * FROM Doctor;' },
+  { label: 'All Appointments', sql: 'SELECT a.Appointment_ID, CONCAT(p.First_Name,\' \',p.Last_Name) AS Patient, d.Name AS Doctor, a.Date, a.Time, a.Status\nFROM Appointment a\nJOIN Patient p ON a.Patient_ID = p.Patient_ID\nJOIN Doctor d ON a.Doctor_ID = d.Doctor_ID\nORDER BY a.Date DESC;' },
+  { label: 'JOIN: Appt+Patient+Doctor', sql: 'SELECT a.Appointment_ID, CONCAT(p.First_Name,\' \',p.Last_Name) AS Patient_Name,\n  d.Name AS Doctor_Name, d.Specialization,\n  a.Date, a.Status, a.Reason\nFROM Appointment a\nJOIN Patient p ON a.Patient_ID = p.Patient_ID\nJOIN Doctor d ON a.Doctor_ID = d.Doctor_ID;' },
+  { label: 'Prescriptions + Patient', sql: 'SELECT pr.Prescription_ID, CONCAT(p.First_Name,\' \',p.Last_Name) AS Patient,\n  pr.Medicine_Name, pr.Dosage, pr.Frequency, pr.Duration, pr.Issue_Date\nFROM Prescription pr\nJOIN Appointment a ON pr.Appointment_ID = a.Appointment_ID\nJOIN Patient p ON a.Patient_ID = p.Patient_ID;' },
+  { label: 'Abnormal Reports', sql: 'SELECT r.Report_ID, r.Test_Name, r.Result, r.Normal_Range,\n  CONCAT(p.First_Name,\' \',p.Last_Name) AS Patient\nFROM Test_Report r\nJOIN Appointment a ON r.Appointment_ID = a.Appointment_ID\nJOIN Patient p ON a.Patient_ID = p.Patient_ID\nWHERE r.Status = \'Abnormal\';' },
+  { label: 'Active Recommendations', sql: 'SELECT r.Rec_ID, CONCAT(p.First_Name,\' \',p.Last_Name) AS Patient,\n  r.Rec_Type, r.Priority, r.Recommendation, r.Rule_Triggered\nFROM Health_Recommendation r\nJOIN Patient p ON r.Patient_ID = p.Patient_ID\nWHERE r.Status = \'Active\'\nORDER BY FIELD(r.Priority,\'High\',\'Medium\',\'Low\');' },
+  { label: 'Appt Count per Doctor', sql: 'SELECT d.Name, d.Specialization, COUNT(a.Appointment_ID) AS Total_Appointments\nFROM Doctor d\nLEFT JOIN Appointment a ON d.Doctor_ID = a.Doctor_ID\nGROUP BY d.Doctor_ID, d.Name, d.Specialization\nORDER BY Total_Appointments DESC;' },
+  { label: 'Patient Age Calculation', sql: 'SELECT Patient_ID, CONCAT(First_Name,\' \',Last_Name) AS Name,\n  DOB, TIMESTAMPDIFF(YEAR, DOB, CURDATE()) AS Age, Blood_Group, Allergies\nFROM Patient\nORDER BY Age DESC;' },
+  { label: 'M:N Consults', sql: 'SELECT CONCAT(p.First_Name,\' \',p.Last_Name) AS Patient,\n  d.Name AS Doctor, d.Specialization\nFROM Consults c\nJOIN Patient p ON c.Patient_ID = p.Patient_ID\nJOIN Doctor d ON c.Doctor_ID = d.Doctor_ID;' },
+  { label: 'Today\'s Appointments', sql: 'SELECT a.Appointment_ID, CONCAT(p.First_Name,\' \',p.Last_Name) AS Patient,\n  d.Name AS Doctor, a.Time, a.Status, a.Reason\nFROM Appointment a\nJOIN Patient p ON a.Patient_ID = p.Patient_ID\nJOIN Doctor d ON a.Doctor_ID = d.Doctor_ID\nWHERE a.Date = CURDATE();' },
+  { label: 'Status COUNT GROUP BY', sql: 'SELECT Status, COUNT(*) AS Count FROM Appointment GROUP BY Status ORDER BY Count DESC;' },
+];
+
+function init() {
+  document.getElementById('page-body').innerHTML = `
+    <div class="card" style="margin-bottom:20px">
+      <div class="card-header">
+        <div class="card-title">⚡ SQL Query Runner</div>
+        <div style="font-size:12px;color:var(--muted)">Database: healthcare_system</div>
+      </div>
+      <textarea class="sql-editor" id="sql-editor" placeholder="SELECT * FROM Patient LIMIT 10;"></textarea>
+      <div style="display:flex;gap:10px;margin-top:12px;align-items:center">
+        <button class="btn btn-primary" onclick="runQuery()"><i class="bi bi-play-circle"></i> Run Query</button>
+        <button class="btn btn-outline" onclick="clearEditor()"><i class="bi bi-trash"></i> Clear</button>
+        <div id="query-meta" style="font-size:12px;color:var(--muted)"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:20px">
+      <div class="card-title" style="margin-bottom:12px">📚 Sample Queries</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        ${SAMPLE_QUERIES.map((q,i) => `<span class="query-chip" onclick="loadSample(${i})">🔍 ${q.label}</span>`).join('')}
+      </div>
+    </div>
+
+    <div class="card" id="results-card" style="display:none">
+      <div class="card-header">
+        <div class="card-title">Results <span class="tag" id="row-count">0 rows</span></div>
+        <button class="btn btn-outline btn-sm" onclick="exportCSV()"><i class="bi bi-download"></i> Export CSV</button>
+      </div>
+      <div class="table-wrapper result-table">
+        <table id="result-table">
+          <thead id="result-thead"></thead>
+          <tbody id="result-tbody"></tbody>
+        </table>
+      </div>
+      <div id="result-msg" style="padding:16px;font-size:13px;color:var(--accent)"></div>
+    </div>
+  `;
+  document.getElementById('sql-editor').addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') runQuery();
+    if (e.key === 'Tab') { e.preventDefault(); const s = e.target; const start = s.selectionStart; s.value = s.value.slice(0,start)+'  '+s.value.slice(s.selectionEnd); s.selectionStart = s.selectionEnd = start+2; }
+  });
+}
+
+let lastResults = [];
+
+async function runQuery() {
+  const sql = document.getElementById('sql-editor').value.trim();
+  if (!sql) return;
+  const start = Date.now();
+  document.getElementById('query-meta').textContent = 'Running...';
+  try {
+    const res = await fetch('/api/query', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json', 'role': localStorage.getItem('role') || ''},
+      body: JSON.stringify({ sql })
+    });
+    let data;
+
+try {
+  data = await res.json();
+} catch {
+  document.getElementById('query-meta').textContent = '❌ Invalid server response';
+  return;
+}
+    const elapsed = Date.now() - start;
+    if (!res.ok) {
+      document.getElementById('query-meta').textContent = `❌ Error: ${data.error}`;
+      return;
+    }
+    document.getElementById('query-meta').textContent = `✅ ${elapsed}ms`;
+    document.getElementById('results-card').style.display = 'block';
+
+    if (Array.isArray(data) && data.length > 0) {
+      lastResults = data;
+      document.getElementById('row-count').textContent = `${data.length} row${data.length !== 1 ? 's' : ''}`;
+      const cols = Object.keys(data[0]);
+      document.getElementById('result-thead').innerHTML = `<tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>`;
+      document.getElementById('result-tbody').innerHTML = data.map(row =>
+        `<tr>${cols.map(c => `<td>${row[c] ?? 'NULL'}</td>`).join('')}</tr>`
+      ).join('');
+      document.getElementById('result-msg').textContent = '';
+    } else if (Array.isArray(data)) {
+      document.getElementById('result-thead').innerHTML = '';
+      document.getElementById('result-tbody').innerHTML = '';
+      document.getElementById('row-count').textContent = '0 rows';
+      document.getElementById('result-msg').textContent = 'Query returned no results.';
+    } else {
+      document.getElementById('result-thead').innerHTML = '';
+      document.getElementById('result-tbody').innerHTML = '';
+      document.getElementById('result-msg').textContent = `✅ ${data.message || 'Query executed successfully'} (Affected: ${data.affectedRows ?? 0} rows)`;
+    }
+  } catch {
+    document.getElementById('query-meta').textContent = '❌ Connection error';
+  }
+}
+
+function loadSample(i) {
+  document.getElementById('sql-editor').value = SAMPLE_QUERIES[i].sql;
+  document.getElementById('sql-editor').focus();
+}
+
+function clearEditor() {
+  document.getElementById('sql-editor').value = '';
+  document.getElementById('results-card').style.display = 'none';
+  document.getElementById('query-meta').textContent = '';
+}
+
+function exportCSV() {
+  if (!lastResults.length) return;
+  const cols = Object.keys(lastResults[0]);
+  const csv = [cols.join(','), ...lastResults.map(r => cols.map(c => `"${r[c] ?? ''}"`).join(','))].join('\n');
+  const a = document.createElement('a');
+  a.href = 'data:text/csv,' + encodeURIComponent(csv);
+  a.download = 'query_results.csv';
+  a.click();
+}
+
+init();
+</script>
+</body>
+</html>

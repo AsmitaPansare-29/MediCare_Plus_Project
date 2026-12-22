@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Doctor Workspace | MediCare+</title>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=DM+Serif+Display&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<link rel="stylesheet" href="/css/style.css"></head><body>
+<script src="/js/app.js"></script><script>
+const role = requireAuth();
+if (role !== 'doctor') { window.location.replace('/index.html'); throw new Error('Doctor access only'); }
+const user = getUser();
+renderLayout('appointments', 'Doctor Workspace', 'Review your appointments and update consultation progress');
+const doctorId = user.doctorId;
+let appointments = [];
+function safe(v) { return escapeHTML(v == null ? '' : v); }
+function dateOnly(v) { return v ? String(v).slice(0,10) : '—'; }
+async function load() {
+ const host = document.getElementById('page-body');
+ host.innerHTML = '<div class="loading"><div class="spinner"></div> Loading your appointments...</div>';
+ try {
+  const [aRes, dRes] = await Promise.all([fetch(`${API}/appointments/doctor/${encodeURIComponent(doctorId)}`),fetch(`${API}/doctors/${encodeURIComponent(doctorId)}`)]);
+  if (!aRes.ok || !dRes.ok) throw new Error('Unable to load doctor workspace');
+  appointments = await aRes.json(); const doctor = await dRes.json();
+  const upcoming = appointments.filter(a => !['Completed','Cancelled'].includes(a.Status));
+  host.innerHTML = `
+   <div class="stats-grid">
+    <div class="stat-card teal"><div class="stat-label">Assigned Appointments</div><div class="stat-value">${appointments.length}</div><div class="stat-change">All recorded appointments</div><i class="bi bi-calendar3 stat-icon"></i></div>
+    <div class="stat-card yellow"><div class="stat-label">Needs Attention</div><div class="stat-value">${upcoming.length}</div><div class="stat-change">Scheduled or pending</div><i class="bi bi-clock stat-icon"></i></div>
+    <div class="stat-card blue"><div class="stat-label">Specialization</div><div class="stat-value" style="font-size:20px">${safe(doctor.Specialization || '—')}</div><div class="stat-change">${safe(doctor.Department || '')}</div><i class="bi bi-heart-pulse stat-icon"></i></div>
+   </div>
+   <div class="card" id="schedule" style="margin-bottom:20px"><div class="card-header"><div class="card-title">Professional profile</div></div>
+    <p><strong>${safe(doctor.Name)}</strong> · ${safe(doctor.Qualification || 'Qualification not listed')}</p>
+    <p class="text-muted" style="margin-top:6px">Current availability: ${safe(doctor.Availability || 'Not configured')}</p>
+   </div>
+   <div class="section-header"><div class="section-title">My appointments <span class="tag">${appointments.length}</span></div><button class="btn btn-outline" onclick="load()"><i class="bi bi-arrow-clockwise"></i> Refresh</button></div>
+   <div class="table-wrapper"><table><thead><tr><th>Appointment</th><th>Patient</th><th>Date & time</th><th>Reason</th><th>Status</th><th>Clinical notes</th><th>Action</th></tr></thead><tbody>
+   ${appointments.length ? appointments.map(a => `<tr><td>${safe(a.Appointment_ID)}</td><td>${safe(a.Patient_Name)}</td><td>${dateOnly(a.Date)}<br>${safe(String(a.Time || '').slice(0,5))}</td><td>${safe(a.Reason || '—')}</td><td>${statusBadge(a.Status)}</td><td>${safe(a.Consult_Notes || '—')}</td><td><button class="btn btn-outline btn-sm" onclick="updateAppointment('${safe(a.Appointment_ID)}')" ${['Completed','Cancelled'].includes(a.Status)?'disabled':''}>Update</button></td></tr>`).join('') : '<tr><td colspan="7" style="text-align:center;padding:28px">No appointments assigned yet.</td></tr>'}
+   </tbody></table></div>
+   <p class="text-muted" style="margin-top:16px;font-size:12px">For this academic demo, the doctor workspace supports reviewing assigned appointments and recording status/consultation notes. Patient records and prescribing workflows require stronger server-side identity and authorization before real clinical use.</p>`;
+ } catch(e) { host.innerHTML = `<div class="empty-state"><div class="empty-icon">⚠️</div><h3>Could not load workspace</h3><p>${safe(e.message)}</p><button class="btn btn-primary" onclick="load()">Retry</button></div>`; }
+}
+async function updateAppointment(id) {
+ const a = appointments.find(x => x.Appointment_ID === id); if (!a) return;
+ const status = prompt('Enter status: Scheduled, Pending, Completed, or Cancelled', a.Status || 'Scheduled');
+ if (status === null) return;
+ const allowed = ['Scheduled','Pending','Completed','Cancelled'];
+ if (!allowed.includes(status)) return showToast('Choose a valid appointment status','error');
+ const notes = prompt('Update consultation notes (leave blank to keep existing notes)', a.Consult_Notes || '');
+ if (notes === null) return;
+ try {
+  const res = await fetch(`${API}/appointments/${encodeURIComponent(id)}`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({Date:dateOnly(a.Date),Time:String(a.Time||'').slice(0,8),Status:status,Reason:a.Reason||'',Consult_Notes:notes || a.Consult_Notes || '',Doctor_ID:doctorId})});
+  const data = await res.json(); if (!res.ok) throw new Error(data.error || 'Update failed');
+  showToast('Appointment updated'); await load();
+ } catch(e) { showToast(e.message,'error'); }
+}
+load();
+</script></body></html>

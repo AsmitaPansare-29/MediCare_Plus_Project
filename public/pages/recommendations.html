@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Recommendations | MediCare+</title>
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<script src="/js/app.js"></script>
+<script>
+requireAuth();
+renderLayout('recommendations','Health Recommendations','Personalized, rule-based health guidance');
+
+const user = getUser();
+let allRecs = [], editingId = null;
+
+const typeIcons = { Diet:'🥗', Lifestyle:'🏃', Screening:'🔬', Wellness:'💪', 'Follow-up':'🔄', Cardiology:'❤️', General:'ℹ️' };
+
+async function init() {
+  const params = new URLSearchParams(window.location.search);
+  const autoId = params.get('auto');
+
+  document.getElementById('page-body').innerHTML = `
+    <div class="modal-overlay" id="rec-modal">
+      <div class="modal">
+        <div class="modal-header">
+          <div class="modal-title" id="modal-title">Add Recommendation</div>
+          <button class="modal-close" onclick="closeModal('rec-modal')"><i class="bi bi-x"></i></button>
+        </div>
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Rec ID</label><input class="form-control" id="f-rid" readonly></div>
+          <div class="form-group"><label class="form-label">Valid Until</label><input type="date" class="form-control" id="f-valid"></div>
+          <div class="form-group full"><label class="form-label">Patient ID</label><input class="form-control" id="f-pid" placeholder="e.g. P101"></div>
+          <div class="form-group"><label class="form-label">Type</label>
+            <select class="form-control" id="f-type">
+              <option>Diet</option><option>Lifestyle</option><option>Screening</option>
+              <option>Wellness</option><option>Follow-up</option><option>Cardiology</option><option>General</option>
+            </select>
+          </div>
+          <div class="form-group"><label class="form-label">Priority</label>
+            <select class="form-control" id="f-priority"><option>High</option><option>Medium</option><option>Low</option></select>
+          </div>
+          <div class="form-group full"><label class="form-label">Rule Triggered</label><input class="form-control" id="f-rule" placeholder="e.g. AbnormalBP, Age>=45"></div>
+          <div class="form-group"><label class="form-label">Status</label>
+            <select class="form-control" id="f-status"><option>Active</option><option>Expired</option><option>Dismissed</option></select>
+          </div>
+          <div class="form-group full"><label class="form-label">Recommendation</label>
+            <textarea class="form-control" id="f-rec" style="min-height:100px" placeholder="Detailed health recommendation..."></textarea>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:8px">
+          <button class="btn btn-primary" onclick="saveRec()"><i class="bi bi-check-circle"></i> Save</button>
+          <button class="btn btn-outline" onclick="closeModal('rec-modal')">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Auto-generate banner for admin -->
+    ${user.role === 'admin' ? `
+    <div class="card" style="margin-bottom:20px;background:linear-gradient(135deg,rgba(10,99,117,0.3),rgba(0,212,170,0.1));border-color:rgba(0,212,170,0.3)">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+        <div>
+          <div style="font-size:16px;font-weight:700;color:white">🤖 Auto-Generate Recommendations</div>
+          <div style="font-size:13px;color:var(--muted);margin-top:4px">Rule-based engine analyzes patient data (age, allergies, blood group, test results) to generate personalized health tips</div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center">
+          <input class="form-control" id="auto-pid" placeholder="Patient ID (e.g. P101)" style="width:180px">
+          <button class="btn btn-primary" onclick="autoGenerate()"><i class="bi bi-magic"></i> Generate</button>
+        </div>
+      </div>
+    </div>` : ''}
+
+    <div class="section-header">
+      <div class="section-title">Recommendations <span class="tag" id="count-tag">0</span></div>
+      <div style="display:flex;gap:10px">
+        <select class="form-control" id="type-filter" style="width:140px" onchange="filterRecs()">
+          <option value="">All Types</option>
+          <option>Diet</option><option>Lifestyle</option><option>Screening</option>
+          <option>Wellness</option><option>Follow-up</option><option>Cardiology</option><option>General</option>
+        </select>
+        <select class="form-control" id="priority-filter" style="width:130px" onchange="filterRecs()">
+          <option value="">All Priority</option><option>High</option><option>Medium</option><option>Low</option>
+        </select>
+        <select class="form-control" id="status-filter" style="width:130px" onchange="filterRecs()">
+          <option value="">All Status</option><option>Active</option><option>Expired</option><option>Dismissed</option>
+        </select>
+        ${user.role === 'admin' ? '<button class="btn btn-primary" onclick="showAddModal()"><i class="bi bi-plus"></i> Add</button>' : ''}
+      </div>
+    </div>
+
+    <div id="recs-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px">
+      <div class="loading"><div class="spinner"></div></div>
+    </div>
+  `;
+
+  await loadRecs();
+  if (autoId) {
+    document.getElementById('auto-pid') && (document.getElementById('auto-pid').value = autoId);
+    setTimeout(() => autoGenerate(), 500);
+  }
+}
+
+async function loadRecs() {
+  try {
+    let url = user.role === 'patient' ? `${API}/recommendations/patient/${user.patientId}` : `${API}/recommendations`;
+    allRecs = await apiFetch(url);
+    document.getElementById('count-tag').textContent = allRecs.length;
+    renderCards(allRecs);
+  } catch { showToast('Failed to load', 'error'); }
+}
+
+function renderCards(list) {
+  const grid = document.getElementById('recs-grid');
+  if (!list.length) {
+    grid.innerHTML = `<div class="empty-state"><div class="empty-icon">💡</div><h3>No recommendations yet</h3><p class="text-muted">Use auto-generate or add manually</p></div>`;
+    return;
+  }
+  const borderColors = { High:'var(--danger)', Medium:'var(--warning)', Low:'var(--success)' };
+  grid.innerHTML = list.map(r => `
+    <div class="card" style="border-left:4px solid ${borderColors[r.Priority]||'var(--muted)'};transition:transform 0.2s" onmouseover="this.style.transform='translateY(-3px)'" onmouseout="this.style.transform=''">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span style="font-size:24px">${typeIcons[r.Rec_Type] || '💡'}</span>
+          <div>
+            <div style="font-weight:700;color:white">${r.Rec_Type}</div>
+            ${r.Patient_Name ? `<div style="font-size:11px;color:var(--muted)">👤 ${r.Patient_Name}</div>` : ''}
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-direction:column;align-items:flex-end">
+          ${priorityBadge(r.Priority)}
+          ${statusBadge(r.Status)}
+        </div>
+      </div>
+
+      <p style="font-size:13px;color:var(--text);line-height:1.6;margin-bottom:14px">${r.Recommendation}</p>
+
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;font-size:11px;color:var(--muted)">
+        <span>🔬 ${r.Rule_Triggered || '—'}</span>
+        <span>📅 Valid until ${formatDate(r.Valid_Until)}</span>
+      </div>
+
+      ${user.role === 'admin' ? `
+      <div style="display:flex;gap:8px;border-top:1px solid var(--card-border);padding-top:12px">
+        <button class="btn btn-outline btn-sm" onclick="showEditModal('${r.Rec_ID}')"><i class="bi bi-pencil"></i> Edit</button>
+        <button class="btn btn-danger btn-sm" onclick="deleteRec('${r.Rec_ID}')"><i class="bi bi-trash"></i></button>
+      </div>` : ''}
+    </div>`).join('');
+}
+
+function filterRecs() {
+  const type = document.getElementById('type-filter').value;
+  const priority = document.getElementById('priority-filter').value;
+  const status = document.getElementById('status-filter').value;
+  renderCards(allRecs.filter(r =>
+    (!type || r.Rec_Type === type) &&
+    (!priority || r.Priority === priority) &&
+    (!status || r.Status === status)
+  ));
+}
+
+async function autoGenerate() {
+  const pid = document.getElementById('auto-pid')?.value.trim();
+  if (!pid) return showToast('Enter a Patient ID', 'error');
+  showToast('Generating recommendations...', 'info');
+  try {
+    const res = await fetch(`${API}/recommendations/auto/${pid}`, { method: 'POST' });
+    const json = await res.json();
+    if (!res.ok) return showToast(json.error || 'Error', 'error');
+    showToast(`✅ ${json.message}`, 'success');
+    loadRecs();
+  } catch { showToast('Error generating', 'error'); }
+}
+
+function showAddModal() {
+  editingId = null;
+  document.getElementById('modal-title').textContent = 'Add Recommendation';
+  document.getElementById('f-rid').value = genId('RC');
+  const d = new Date(); d.setMonth(d.getMonth()+1);
+  document.getElementById('f-valid').value = d.toISOString().split('T')[0];
+  ['pid','rule','rec'].forEach(f => document.getElementById('f-'+f).value = '');
+  openModal('rec-modal');
+}
+
+function showEditModal(id) {
+  const r = allRecs.find(x => x.Rec_ID === id);
+  if (!r) return;
+  editingId = id;
+  document.getElementById('modal-title').textContent = 'Edit Recommendation';
+  document.getElementById('f-rid').value = r.Rec_ID;
+  document.getElementById('f-pid').value = r.Patient_ID;
+  document.getElementById('f-type').value = r.Rec_Type;
+  document.getElementById('f-priority').value = r.Priority;
+  document.getElementById('f-rule').value = r.Rule_Triggered || '';
+  document.getElementById('f-status').value = r.Status;
+  document.getElementById('f-valid').value = r.Valid_Until ? r.Valid_Until.split('T')[0] : '';
+  document.getElementById('f-rec').value = r.Recommendation;
+  openModal('rec-modal');
+}
+
+async function saveRec() {
+  const data = {
+    Rec_ID: document.getElementById('f-rid').value,
+    Patient_ID: document.getElementById('f-pid').value.trim(),
+    Rec_Type: document.getElementById('f-type').value,
+    Priority: document.getElementById('f-priority').value,
+    Rule_Triggered: document.getElementById('f-rule').value.trim(),
+    Status: document.getElementById('f-status').value,
+    Valid_Until: document.getElementById('f-valid').value,
+    Recommendation: document.getElementById('f-rec').value.trim()
+  };
+  if (!data.Recommendation || !data.Patient_ID) return showToast('Fill required fields', 'error');
+  try {
+    const url = editingId ? `${API}/recommendations/${editingId}` : `${API}/recommendations`;
+    const res = await fetch(url, { method: editingId ? 'PUT' : 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data) });
+    if (!res.ok) { const j = await res.json(); return showToast(j.error || 'Error', 'error'); }
+    showToast('Saved!', 'success');
+    closeModal('rec-modal');
+    loadRecs();
+  } catch { showToast('Server error', 'error'); }
+}
+
+async function deleteRec(id) {
+  if (!confirm('Delete this recommendation?')) return;
+  await fetch(`${API}/recommendations/${id}`, { method: 'DELETE' });
+  showToast('Deleted', 'info');
+  loadRecs();
+}
+
+init();
+</script>
+</body>
+</html>

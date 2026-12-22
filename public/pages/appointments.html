@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Appointments | MediCare+</title>
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<script src="/js/app.js"></script>
+<script>
+requireAuth();
+renderLayout('appointments','Appointments','Book and manage appointments');
+
+const user = getUser();
+let allAppts = [], doctors = [], patients = [], editingId = null;
+
+async function init() {
+  const params = new URLSearchParams(window.location.search);
+  const prePatient = params.get('patient');
+
+  document.getElementById('page-body').innerHTML = `
+    <div class="modal-overlay" id="appt-modal">
+      <div class="modal">
+        <div class="modal-header">
+          <div class="modal-title" id="modal-title">Book Appointment</div>
+          <button class="modal-close" onclick="closeModal('appt-modal')"><i class="bi bi-x"></i></button>
+        </div>
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Appointment ID</label><input class="form-control" id="f-aid" placeholder="Auto-generated" readonly></div>
+          <div class="form-group"><label class="form-label">Date</label><input type="date" class="form-control" id="f-date"></div>
+          <div class="form-group"><label class="form-label">Time</label><input type="time" class="form-control" id="f-time"></div>
+          <div class="form-group"><label class="form-label">Status</label>
+            <select class="form-control" id="f-status">
+              <option>Scheduled</option><option>Completed</option><option>Cancelled</option><option>Pending</option>
+            </select>
+          </div>
+          <div class="form-group full"><label class="form-label">Patient</label>
+            <select class="form-control" id="f-patient"></select>
+          </div>
+          <div class="form-group full"><label class="form-label">Doctor</label>
+            <select class="form-control" id="f-doctor"></select>
+          </div>
+          <div class="form-group full"><label class="form-label">Reason for Visit</label>
+            <input class="form-control" id="f-reason" placeholder="e.g. Fever, Chest pain, Routine checkup">
+          </div>
+          <div class="form-group full"><label class="form-label">Consult Notes</label>
+            <textarea class="form-control" id="f-notes" placeholder="Doctor's notes (optional)"></textarea>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:8px">
+          <button class="btn btn-primary" onclick="saveAppt()"><i class="bi bi-check-circle"></i> Save Appointment</button>
+          <button class="btn btn-outline" onclick="closeModal('appt-modal')">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-header">
+      <div class="section-title">Appointments <span class="tag" id="count-tag">0</span></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <input class="form-control" id="filter-input" placeholder="🔍 Search..." style="width:200px" oninput="filterAppts()">
+        <select class="form-control" id="status-filter" style="width:140px" onchange="filterAppts()">
+          <option value="">All Status</option>
+          <option>Scheduled</option><option>Completed</option><option>Cancelled</option><option>Pending</option>
+        </select>
+        <button class="btn btn-primary" onclick="showAddModal()"><i class="bi bi-plus"></i> Book Appointment</button>
+      </div>
+    </div>
+
+    <div class="table-wrapper">
+      <table>
+        <thead><tr>
+          <th>ID</th><th>Patient</th><th>Doctor</th><th>Specialization</th>
+          <th>Date & Time</th><th>Reason</th><th>Status</th><th>Actions</th>
+        </tr></thead>
+        <tbody id="appt-tbody">
+          <tr><td colspan="8"><div class="loading"><div class="spinner"></div></div></td></tr>
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  await Promise.all([loadDoctors(), loadPatients(), loadAppts()]);
+  if (prePatient) showAddModal(prePatient);
+}
+
+async function loadDoctors() {
+  try {
+    const res = await fetch(`${API}/doctors`);
+    if (!res.ok) throw new Error('Failed to fetch doctors');
+
+    doctors = await res.json();
+
+    const sel = document.getElementById('f-doctor');
+    sel.innerHTML = doctors.map(d =>
+      `<option value="${d.Doctor_ID}">${d.Name} — ${d.Specialization}</option>`
+    ).join('');
+
+  } catch (e) {
+    showToast('Failed to load doctors', 'error');
+  }
+}
+
+async function loadPatients() {
+  try {
+    const res = await fetch(`${API}/patients`);
+    if (!res.ok) throw new Error('Failed to fetch patients');
+
+    patients = await res.json();
+
+    const sel = document.getElementById('f-patient');
+
+    if (user.role === 'patient') {
+      sel.innerHTML = `<option value="${user.patientId}">${user.label}</option>`;
+      sel.disabled = true;
+    } else {
+      sel.innerHTML = patients.map(p =>
+        `<option value="${p.Patient_ID}">
+          ${p.First_Name} ${p.Last_Name} (${p.Patient_ID})
+        </option>`
+      ).join('');
+    }
+
+  } catch (e) {
+    showToast('Failed to load patients', 'error');
+  }
+}
+
+async function loadAppts() {
+  try {
+    let url = `${API}/appointments`;
+    if (user.role === 'patient') {
+      url = `${API}/appointments/patient/${user.patientId}`;
+    }
+
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Failed to fetch appointments');
+
+    allAppts = await res.json();
+
+    document.getElementById('count-tag').textContent = allAppts.length;
+    renderTable(allAppts);
+
+  } catch (e) {
+    showToast('Failed to load appointments', 'error');
+  }
+}
+
+function renderTable(appts) {
+  const tbody = document.getElementById('appt-tbody');
+  if (!appts.length) {
+    tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state"><div class="empty-icon">📅</div><h3>No appointments found</h3></div></td></tr>`;
+    return;
+  }
+  tbody.innerHTML = appts.map(a => `
+    <tr>
+      <td><span class="badge badge-muted" style="font-size:10px">${a.Appointment_ID}</span></td>
+      <td><strong>${a.Patient_Name || user.label}</strong></td>
+      <td>${a.Doctor_Name}</td>
+      <td style="color:var(--muted);font-size:12px">${a.Specialization || ''}</td>
+      <td>
+        <div style="font-weight:600">${formatDate(a.Date)}</div>
+        <div style="font-size:11px;color:var(--muted)">${formatTime(a.Time)}</div>
+      </td>
+      <td style="color:var(--muted);font-size:12px;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${a.Reason || '—'}</td>
+      <td>${statusBadge(a.Status)}</td>
+      <td>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-outline btn-sm btn-icon" onclick="showEditModal('${a.Appointment_ID}')" title="Edit"><i class="bi bi-pencil"></i></button>
+          <button class="btn btn-danger btn-sm btn-icon" ${getUser().role === 'admin' ? '' : 'hidden'} onclick="deleteAppt('${a.Appointment_ID}')" title="Cancel/Delete"><i class="bi bi-trash"></i></button>
+        </div>
+      </td>
+    </tr>`).join('');
+}
+
+function filterAppts() {
+  const q = document.getElementById('filter-input').value.toLowerCase();
+  const s = document.getElementById('status-filter').value;
+  renderTable(allAppts.filter(a =>
+    `${a.Patient_Name||''} ${a.Doctor_Name||''} ${a.Reason||''}`.toLowerCase().includes(q) &&
+    (!s || a.Status === s)
+  ));
+}
+
+function showAddModal(prePatient) {
+  editingId = null;
+  document.getElementById('modal-title').textContent = 'Book Appointment';
+  document.getElementById('f-aid').value = genId('A');
+  document.getElementById('f-date').value = new Date().toISOString().split('T')[0];
+  document.getElementById('f-time').value = '10:00';
+  document.getElementById('f-status').value = 'Scheduled';
+  document.getElementById('f-reason').value = '';
+  document.getElementById('f-notes').value = '';
+  if (prePatient) document.getElementById('f-patient').value = prePatient;
+  openModal('appt-modal');
+}
+
+function showEditModal(id) {
+  const a = allAppts.find(x => x.Appointment_ID === id);
+  if (!a) return;
+  editingId = id;
+  document.getElementById('modal-title').textContent = 'Edit Appointment';
+  document.getElementById('f-aid').value = a.Appointment_ID;
+  document.getElementById('f-date').value = a.Date ? a.Date.split('T')[0] : '';
+  document.getElementById('f-time').value = a.Time ? a.Time.slice(0,5) : '';
+  document.getElementById('f-status').value = a.Status;
+  document.getElementById('f-patient').value = a.Patient_ID || user.patientId;
+  document.getElementById('f-patient').disabled = true;
+  document.getElementById('f-doctor').value = a.Doctor_ID;
+  document.getElementById('f-reason').value = a.Reason || '';
+  document.getElementById('f-notes').value = a.Consult_Notes || '';
+  openModal('appt-modal');
+}
+
+async function saveAppt() {
+  const data = {
+    Appointment_ID: document.getElementById('f-aid').value,
+    Patient_ID: document.getElementById('f-patient').value,
+    Doctor_ID: document.getElementById('f-doctor').value,
+    Date: document.getElementById('f-date').value,
+    Time: document.getElementById('f-time').value,
+    Status: document.getElementById('f-status').value,
+    Reason: document.getElementById('f-reason').value,
+    Consult_Notes: document.getElementById('f-notes').value
+  };
+
+  // ✅ Updated validation (single clean check)
+  if (!data.Date || !data.Time || !data.Doctor_ID) {
+    return showToast('Date, time and doctor are required', 'error');
+  }
+
+  try {
+    const url = editingId
+      ? `${API}/appointments/${editingId}`
+      : `${API}/appointments`;
+
+    const res = await fetch(url, {
+      method: editingId ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+
+    const json = await res.json();
+
+    if (!res.ok) {
+      return showToast(json.error || 'Error saving appointment', 'error');
+    }
+
+    showToast(
+      editingId ? 'Appointment updated!' : 'Appointment booked!',
+      'success'
+    );
+
+    closeModal('appt-modal');
+    loadAppts();
+
+  } catch (e) {
+    showToast('Server error', 'error');
+  }
+}
+
+async function deleteAppt(id) {
+  if (!confirm('Cancel/delete this appointment?')) return;
+  try {
+    await fetch(`${API}/appointments/${id}`, { method: 'DELETE' });
+    showToast('Appointment removed', 'info');
+    loadAppts();
+  } catch { showToast('Error', 'error'); }
+}
+
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard | MediCare+</title>
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<script src="/js/app.js"></script>
+<script>
+if (requireAuth() !== 'admin') {
+  location.replace(getUser().role === 'doctor' ? '/pages/doctor-dashboard.html' : '/pages/my-profile.html');
+}
+const user = getUser();
+renderLayout('dashboard', 'Dashboard', 'Welcome back, ' + user.label);
+
+const BASE_API = window.location.origin + '/api';
+
+async function init() {
+  const body = document.getElementById('page-body');
+  body.innerHTML = '<div class="loading"><div class="spinner"></div> Loading dashboard...</div>';
+
+  let s;
+  try {
+    const res = await fetch(BASE_API + '/stats');
+    if (!res.ok) throw new Error('Server returned ' + res.status);
+    s = await res.json();
+  } catch(e) {
+    body.innerHTML =
+      '<div class="empty-state">' +
+        '<div class="empty-icon">⚠️</div>' +
+        '<h3>Cannot connect to server</h3>' +
+        '<p class="text-muted">Error: ' + e.message + '</p>' +
+        '<p class="text-muted" style="margin-top:8px">Make sure <strong>node server.js</strong> is running in your terminal.</p>' +
+        '<button class="btn btn-primary" style="margin-top:20px" onclick="init()"><i class="bi bi-arrow-clockwise"></i> Retry</button>' +
+      '</div>';
+    return;
+  }
+
+  const isAdmin = user.role === 'admin';
+  const recentRows = (s.recentAppointments && s.recentAppointments.length)
+    ? s.recentAppointments.map(function(a) {
+        return '<tr>' +
+          '<td><strong>' + (a.Patient_Name||'—') + '</strong></td>' +
+          '<td style="color:var(--muted)">' + (a.Doctor_Name||'—') + '</td>' +
+          '<td style="color:var(--muted)">' + formatDate(a.Date) + '</td>' +
+          '<td>' + statusBadge(a.Status) + '</td>' +
+        '</tr>';
+      }).join('')
+    : '<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:30px">No appointments yet</td></tr>';
+
+  body.innerHTML =
+    '<div class="stats-grid">' +
+      (isAdmin ?
+        '<div class="stat-card teal"><div class="stat-label">Total Patients</div><div class="stat-value">' + (s.totalPatients||0) + '</div><div class="stat-change">Registered in system</div><i class="bi bi-people stat-icon"></i></div>' +
+        '<div class="stat-card blue"><div class="stat-label">Total Doctors</div><div class="stat-value">' + (s.totalDoctors||0) + '</div><div class="stat-change">Available specialists</div><i class="bi bi-person-badge stat-icon"></i></div>'
+      : '') +
+      '<div class="stat-card yellow"><div class="stat-label">Today\'s Appointments</div><div class="stat-value">' + (s.todayAppointments||0) + '</div><div class="stat-change">Scheduled for today</div><i class="bi bi-calendar-check stat-icon"></i></div>' +
+      '<div class="stat-card teal"><div class="stat-label">Total Appointments</div><div class="stat-value">' + (s.totalAppointments||0) + '</div><div class="stat-change">' + (s.completedAppointments||0) + ' completed</div><i class="bi bi-calendar3 stat-icon"></i></div>' +
+      '<div class="stat-card red"><div class="stat-label">Pending</div><div class="stat-value">' + (s.pendingAppointments||0) + '</div><div class="stat-change">Awaiting appointment</div><i class="bi bi-clock stat-icon"></i></div>' +
+      '<div class="stat-card purple"><div class="stat-label">Active Recommendations</div><div class="stat-value">' + (s.activeRecommendations||0) + '</div><div class="stat-change">Health tips active</div><i class="bi bi-lightbulb stat-icon"></i></div>' +
+    '</div>' +
+
+    '<div class="grid-2" style="gap:24px">' +
+      '<div class="card">' +
+        '<div class="card-header"><div class="card-title">Recent Appointments</div><a href="/pages/appointments.html" class="btn btn-outline btn-sm">View All</a></div>' +
+        '<div class="table-wrapper"><table><thead><tr><th>Patient</th><th>Doctor</th><th>Date</th><th>Status</th></tr></thead><tbody>' + recentRows + '</tbody></table></div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-header"><div class="card-title">Appointment Breakdown</div></div>' +
+        buildStatusChart(s.appointmentsByStatus || []) +
+        '<div style="margin-top:24px"><div class="card-title" style="font-size:14px;margin-bottom:12px">Monthly Trend</div>' + buildMonthlyChart(s.appointmentsByMonth || []) + '</div>' +
+      '</div>' +
+    '</div>' +
+
+    '<div class="card" style="margin-top:24px">' +
+      '<div class="card-header"><div class="card-title">Quick Actions</div></div>' +
+      '<div style="display:flex;gap:12px;flex-wrap:wrap">' +
+        '<a href="/pages/appointments.html" class="btn btn-primary"><i class="bi bi-plus-circle"></i> Book Appointment</a>' +
+        (isAdmin ? '<a href="/pages/patients.html" class="btn btn-outline"><i class="bi bi-person-plus"></i> Add Patient</a>' : '') +
+        (isAdmin ? '<a href="/pages/doctors.html" class="btn btn-outline"><i class="bi bi-person-badge"></i> Add Doctor</a>' : '') +
+        '<a href="/pages/prescriptions.html" class="btn btn-outline"><i class="bi bi-capsule"></i> View Prescriptions</a>' +
+        '<a href="/pages/reports.html" class="btn btn-outline"><i class="bi bi-file-medical"></i> View Reports</a>' +
+        '<a href="/pages/recommendations.html" class="btn btn-outline"><i class="bi bi-lightbulb"></i> Health Recommendations</a>' +
+        '<a href="/pages/sql-explorer.html" class="btn btn-outline"><i class="bi bi-terminal"></i> SQL Explorer</a>' +
+      '</div>' +
+    '</div>';
+}
+
+function buildStatusChart(statuses) {
+  if (!statuses.length) return '<p style="color:var(--muted);font-size:13px">No data yet</p>';
+  const total = statuses.reduce(function(s,r){ return s + parseInt(r.count||0); }, 0) || 1;
+  const colors = { Completed:'var(--success)', Scheduled:'var(--info)', Pending:'var(--warning)', Cancelled:'var(--danger)' };
+  return statuses.map(function(r) {
+    return '<div style="margin-bottom:12px">' +
+      '<div style="display:flex;justify-content:space-between;margin-bottom:5px">' +
+        '<span style="font-size:12px;color:var(--muted)">' + r.Status + '</span>' +
+        '<span style="font-size:12px;font-weight:600">' + r.count + '</span>' +
+      '</div>' +
+      '<div style="background:rgba(255,255,255,0.06);border-radius:20px;height:7px">' +
+        '<div style="background:' + (colors[r.Status]||'var(--muted)') + ';height:7px;border-radius:20px;width:' + Math.round(r.count/total*100) + '%;transition:width 0.5s"></div>' +
+      '</div>' +
+    '</div>';
+  }).join('');
+}
+
+function buildMonthlyChart(months) {
+  if (!months.length) return '<p style="color:var(--muted);font-size:13px">No data yet</p>';
+  const max = Math.max.apply(null, months.map(function(m){ return parseInt(m.count); }).concat([1]));
+  return '<div style="display:flex;align-items:flex-end;gap:8px;height:80px">' +
+    months.map(function(m) {
+      return '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:5px">' +
+        '<div style="width:100%;background:linear-gradient(to top,var(--accent),var(--primary-light));border-radius:4px 4px 0 0;height:' + Math.round(m.count/max*70) + 'px;min-height:4px;opacity:0.8"></div>' +
+        '<div style="font-size:9px;color:var(--muted);white-space:nowrap">' + m.month + '</div>' +
+      '</div>';
+    }).join('') +
+  '</div>';
+}
+
+init();
+</script>
+</body>
+</html>
